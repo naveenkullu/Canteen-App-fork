@@ -18,6 +18,7 @@ const LoginScreen = () => {
     loginUserWithPassword,
     signupUserWithPassword,
     loginAdminWithPassword,
+    forgotPassword,
     adminLoginInfo,
   } = useAuth();
   const [authMode, setAuthMode] = useState('selection'); // 'selection', 'user', 'admin', 'verifyEmail'
@@ -52,10 +53,20 @@ const LoginScreen = () => {
     if (code.includes('unverified-account-password-required')) {
       return 'Account exists. To resend verification link, enter the same password used when you first signed up.';
     }
+    if (code.includes('email-not-verified')) {
+      return 'Your email is not verified yet. We sent a new verification link to your inbox. Please verify first, then login.';
+    }
+    if (code.includes('admin-email-not-verified')) {
+      return 'Admin email is not verified. Please verify the admin mailbox and try again.';
+    }
     if (code.includes('invalid-email')) return 'Please enter a valid email address.';
+    if (code.includes('missing-email')) return 'Please enter your email address first.';
+    if (code.includes('user-not-found')) {
+      return 'No account found for this email. Please sign up first.';
+    }
     if (code.includes('weak-password')) return 'Password is too weak. Use at least 6 characters.';
     if (code.includes('invalid-credential') || code.includes('wrong-password')) {
-      return 'Invalid email or password.';
+      return 'Password incorrect.';
     }
     if (code.includes('too-many-requests')) return 'Too many attempts. Please try again later.';
 
@@ -72,12 +83,12 @@ const LoginScreen = () => {
     const normalizedEmail = userEmail.trim().toLowerCase();
 
     if (!validateEmail(normalizedEmail)) {
-      Alert.alert('Error', 'Please enter a valid email address');
+      openVerificationPopup('Login Failed', 'Password incorrect.');
       return;
     }
 
     if (userPassword.length < 6) {
-      Alert.alert('Error', 'Password must be at least 6 characters');
+      openVerificationPopup('Login Failed', 'Password incorrect.');
       return;
     }
 
@@ -85,7 +96,7 @@ const LoginScreen = () => {
     try {
       await loginUserWithPassword({ email: normalizedEmail, password: userPassword });
     } catch (error) {
-      Alert.alert('Login Failed', getAuthErrorMessage(error, 'Invalid user credentials.'));
+      openVerificationPopup('Login Failed', getAuthErrorMessage(error, 'Password incorrect.'));
     } finally {
       setIsLoading(false);
     }
@@ -179,12 +190,12 @@ const LoginScreen = () => {
     const normalizedEmail = email.trim().toLowerCase();
 
     if (!validateEmail(normalizedEmail)) {
-      Alert.alert('Error', 'Please enter a valid email address');
+      openVerificationPopup('Login Failed', 'Password incorrect.');
       return;
     }
 
     if (password.length < 6) {
-      Alert.alert('Error', 'Password must be at least 6 characters');
+      openVerificationPopup('Login Failed', 'Password incorrect.');
       return;
     }
 
@@ -192,7 +203,33 @@ const LoginScreen = () => {
     try {
       await loginAdminWithPassword({ email: normalizedEmail, password });
     } catch (error) {
-      Alert.alert('Login Failed', getAuthErrorMessage(error, 'Invalid credentials.'));
+      openVerificationPopup('Login Failed', getAuthErrorMessage(error, 'Password incorrect.'));
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleForgotPassword = async (role) => {
+    const sourceEmail = role === 'admin' ? email : userEmail;
+    const normalizedEmail = sourceEmail.trim().toLowerCase();
+
+    if (!validateEmail(normalizedEmail)) {
+      openVerificationPopup('Reset Password', 'Please enter a valid email address first.');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      await forgotPassword({ email: normalizedEmail });
+      openVerificationPopup(
+        'Reset Link Sent',
+        `If an account exists for ${normalizedEmail}, a password reset link has been sent. Please check your inbox.`
+      );
+    } catch (error) {
+      openVerificationPopup(
+        'Request Failed',
+        getAuthErrorMessage(error, 'Unable to send reset password link. Please try again.')
+      );
     } finally {
       setIsLoading(false);
     }
@@ -263,6 +300,16 @@ const LoginScreen = () => {
         </Text>
       </TouchableOpacity>
 
+      {!isSignupMode && (
+        <TouchableOpacity
+          style={styles.forgotPasswordLink}
+          onPress={() => handleForgotPassword('user')}
+          disabled={isLoading}
+        >
+          <Text style={styles.forgotPasswordText}>Forgot Password?</Text>
+        </TouchableOpacity>
+      )}
+
       <TouchableOpacity
         style={styles.secondaryAction}
         onPress={() => {
@@ -328,6 +375,14 @@ const LoginScreen = () => {
         <Text style={styles.authButtonText}>
           {isLoading ? 'Please wait...' : 'Login as Admin'}
         </Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        style={styles.forgotPasswordLink}
+        onPress={() => handleForgotPassword('admin')}
+        disabled={isLoading}
+      >
+        <Text style={styles.forgotPasswordText}>Forgot Password?</Text>
       </TouchableOpacity>
 
       <View style={styles.infoCard}>
@@ -604,6 +659,15 @@ const styles = StyleSheet.create({
     color: '#1A1A2E',
     fontSize: 14,
     fontWeight: '600',
+  },
+  forgotPasswordLink: {
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  forgotPasswordText: {
+    color: '#FF6B35',
+    fontSize: 14,
+    fontWeight: '700',
   },
   infoCard: {
     backgroundColor: '#FFF3E0',

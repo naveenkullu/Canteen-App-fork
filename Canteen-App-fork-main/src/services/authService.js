@@ -1,6 +1,8 @@
 import {
   createUserWithEmailAndPassword,
+  fetchSignInMethodsForEmail,
   sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
   updateProfile,
@@ -24,6 +26,30 @@ const createAuthError = (code, message) => {
   return error;
 };
 
+const isAdminEmail = (email) => (email || '').trim().toLowerCase() === NORMALIZED_ADMIN_EMAIL;
+
+const finalizeSignupWithVerification = async ({ firebaseUser, trimmedName, normalizedEmail }) => {
+  if (trimmedName) {
+    await updateProfile(firebaseUser, { displayName: trimmedName });
+    await firebaseUser.reload();
+  }
+
+  try {
+    await sendEmailVerification(firebaseUser);
+  } catch (verificationError) {
+    console.warn('Failed to send verification email:', verificationError?.message || verificationError);
+  }
+
+  await signOut(auth);
+
+  return {
+    requiresEmailVerification: true,
+    verificationAction: 'sent',
+    email: normalizedEmail,
+    user: mapFirebaseUser(firebaseUser),
+  };
+};
+
 const mapFirebaseUser = (firebaseUser) => {
   if (!firebaseUser) return null;
 
@@ -45,11 +71,55 @@ export const loginUser = async ({ email, password }) => {
 
   const normalizedEmail = (email || '').trim().toLowerCase();
 
-  const result = await signInWithEmailAndPassword(auth, normalizedEmail, password);
+  let result;
 
-  if ((result.user.email || '').trim().toLowerCase() === NORMALIZED_ADMIN_EMAIL) {
+  try {
+    result = await signInWithEmailAndPassword(auth, normalizedEmail, password);
+  } catch (error) {
+    const code = error?.code || '';
+
+    if (
+      code.includes('invalid-credential') ||
+      code.includes('wrong-password') ||
+      code.includes('user-not-found')
+    ) {
+      try {
+        const methods = await fetchSignInMethodsForEmail(auth, normalizedEmail);
+        if (!methods?.length) {
+          throw createAuthError('auth/user-not-found', 'No account found for this email. Please sign up first.');
+        }
+      } catch (lookupError) {
+        if (lookupError?.code === 'auth/user-not-found') {
+          throw lookupError;
+        }
+      }
+
+      throw createAuthError('auth/wrong-password', 'Password incorrect.');
+    }
+
+    throw error;
+  }
+
+  if (isAdminEmail(result.user.email)) {
     await signOut(auth);
     throw new Error('This account is admin. Please login from Admin section.');
+  }
+
+  if (!result.user.emailVerified) {
+    try {
+      await sendEmailVerification(result.user);
+    } catch (verificationError) {
+      console.warn(
+        'Failed to resend verification email during login:',
+        verificationError?.message || verificationError
+      );
+    }
+
+    await signOut(auth);
+    throw createAuthError(
+      'auth/email-not-verified',
+      'Email is not verified yet. We sent a fresh verification link to your inbox. Please verify first and then login.'
+    );
   }
 
   const token = await result.user.getIdToken();
@@ -116,32 +186,31 @@ export const signupUser = async ({ name, email, password }) => {
           );
         }
 
-        throw error;
+        if (signInCode.includes('user-not-found')) {
+          try {
+            const retryResult = await createUserWithEmailAndPassword(auth, normalizedEmail, password);
+            return await finalizeSignupWithVerification({
+              firebaseUser: retryResult.user,
+              trimmedName,
+              normalizedEmail,
+            });
+          } catch (retryError) {
+            throw retryError;
+          }
+        }
+
+        throw signInError;
       }
     }
 
     throw error;
   }
 
-  if (trimmedName) {
-    await updateProfile(result.user, { displayName: trimmedName });
-    await result.user.reload();
-  }
-
-  try {
-    await sendEmailVerification(result.user);
-  } catch (verificationError) {
-    console.warn('Failed to send verification email:', verificationError?.message || verificationError);
-  }
-
-  await signOut(auth);
-
-  return {
-    requiresEmailVerification: true,
-    verificationAction: 'sent',
-    email: normalizedEmail,
-    user: mapFirebaseUser(result.user),
-  };
+  return await finalizeSignupWithVerification({
+    firebaseUser: result.user,
+    trimmedName,
+    normalizedEmail,
+  });
 };
 
 export const loginAdmin = async ({ email, password }) => {
@@ -151,9 +220,17 @@ export const loginAdmin = async ({ email, password }) => {
 
   const result = await signInWithEmailAndPassword(auth, normalizedEmail, password);
 
-  if ((result.user.email || '').trim().toLowerCase() !== NORMALIZED_ADMIN_EMAIL) {
+  if (!isAdminEmail(result.user.email)) {
     await signOut(auth);
     throw new Error('Not authorized as admin account');
+  }
+
+  if (!result.user.emailVerified) {
+    await signOut(auth);
+    throw createAuthError(
+      'auth/admin-email-not-verified',
+      'Admin email is not verified. Verify the admin mailbox before logging in.'
+    );
   }
 
   const token = await result.user.getIdToken();
@@ -170,6 +247,11 @@ export const getCurrentAuthenticatedSession = async () => {
   const currentUser = auth.currentUser;
   if (!currentUser) return null;
 
+  if (!currentUser.emailVerified) {
+    await signOut(auth);
+    return null;
+  }
+
   const token = await currentUser.getIdToken();
 
   return {
@@ -181,6 +263,17 @@ export const getCurrentAuthenticatedSession = async () => {
 export const logoutFromAuth = async () => {
   ensureFirebaseConfigured();
   await signOut(auth);
+};
+
+export const sendResetPasswordLink = async ({ email }) => {
+  ensureFirebaseConfigured();
+
+  const normalizedEmail = (email || '').trim().toLowerCase();
+  await sendPasswordResetEmail(auth, normalizedEmail);
+
+  return {
+    email: normalizedEmail,
+  };
 };
 
 export const updateAuthUserProfile = async ({ name }) => {

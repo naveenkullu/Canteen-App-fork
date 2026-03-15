@@ -7,6 +7,7 @@ import {
   signupUser,
   loginAdmin,
   logoutFromAuth,
+  sendResetPasswordLink,
   updateAuthUserProfile,
 } from '../services/authService';
 
@@ -83,6 +84,11 @@ export const AuthProvider = ({ children }) => {
     return result.user;
   };
 
+  const forgotPassword = async ({ email }) => {
+    const result = await sendResetPasswordLink({ email });
+    return result;
+  };
+
   const logout = async () => {
     try {
       await logoutFromAuth();
@@ -127,6 +133,7 @@ export const AuthProvider = ({ children }) => {
       loginUserWithPassword,
       signupUserWithPassword,
       loginAdminWithPassword,
+      forgotPassword,
       adminLoginInfo: getAdminLoginInfo(),
       updateProfile,
       logout,
